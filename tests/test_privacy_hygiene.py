@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -36,13 +37,37 @@ FORBIDDEN_PATTERNS = [
 ]
 
 
+def _should_skip(path: Path) -> bool:
+    """Return True if path is inside a skipped directory."""
+    return any(
+        part in SKIP_DIRS or part.endswith(".egg-info")
+        for part in path.relative_to(REPO_ROOT).parts
+    )
+
+
 def _iter_repo_files():
-    """Yield all non-skipped files in the repository."""
+    """Yield all non-skipped, non-gitignored files in the repository."""
+    if (REPO_ROOT / ".git").exists():
+        try:
+            result = subprocess.run(
+                ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            for line in result.stdout.splitlines():
+                if not line:
+                    continue
+                path = REPO_ROOT / line
+                if not _should_skip(path) and path.is_file():
+                    yield path
+            return
+        except (subprocess.SubprocessError, OSError):
+            pass
+
     for path in REPO_ROOT.rglob("*"):
-        if any(
-            part in SKIP_DIRS or part.endswith(".egg-info")
-            for part in path.relative_to(REPO_ROOT).parts
-        ):
+        if _should_skip(path):
             continue
         if path.is_file():
             yield path
