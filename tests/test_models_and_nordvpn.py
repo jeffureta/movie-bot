@@ -1,0 +1,190 @@
+import unittest
+
+from moviebot.models import (
+    AuthRequiredError,
+    AvailabilityDiff,
+    CacheStatus,
+    InvalidArgumentError,
+    Movie,
+    MovieAvailability,
+    MovieBotError,
+    NoDataError,
+    PlatformAvailability,
+    RateLimitedError,
+    StreamingService,
+    TransportError,
+    TransportTimeoutError,
+)
+from moviebot.nordvpn import (
+    COUNTRY_NAMES,
+    DEFAULT_PRIORITY_COUNTRIES,
+    NORDVPN_COUNTRIES,
+    filter_and_sort_countries,
+)
+from moviebot.providers import SERVICE_PROVIDER_IDS, extract_flatrate_availability
+
+
+class TestModels(unittest.TestCase):
+    def test_streaming_service_enum_and_display_name(self):
+        self.assertEqual(StreamingService.NETFLIX.value, "netflix")
+        self.assertEqual(StreamingService.NETFLIX.display_name, "Netflix")
+        self.assertEqual(StreamingService.AMAZON.value, "amazon")
+        self.assertEqual(StreamingService.AMAZON.display_name, "Amazon Prime Video")
+        self.assertEqual(StreamingService.DISNEY.value, "disney")
+        self.assertEqual(StreamingService.DISNEY.display_name, "Disney+")
+        self.assertEqual(StreamingService.PARAMOUNT.value, "paramount")
+        self.assertEqual(StreamingService.PARAMOUNT.display_name, "Paramount+")
+
+    def test_dataclasses_to_dict(self):
+        movie = Movie(
+            tmdb_id=101,
+            title="Test Movie",
+            release_date="2025-05-01",
+            release_year=2025,
+            vote_average=7.8,
+            vote_count=120,
+            popularity=45.6,
+            genres=("Action", "Sci-Fi"),
+            overview="A test movie.",
+        )
+        m_dict = movie.to_dict()
+        self.assertEqual(m_dict["tmdb_id"], 101)
+        self.assertEqual(m_dict["genres"], ["Action", "Sci-Fi"])
+
+        plat = PlatformAvailability(
+            service=StreamingService.NETFLIX,
+            priority_countries=("US", "GB"),
+            other_countries=("AL",),
+            all_countries=("US", "GB", "AL"),
+            total_countries=3,
+        )
+        p_dict = plat.to_dict()
+        self.assertEqual(p_dict["service"], "netflix")
+        self.assertEqual(p_dict["display_name"], "Netflix")
+        self.assertEqual(p_dict["priority_countries"], ["US", "GB"])
+        self.assertEqual(p_dict["total_countries"], 3)
+
+        ma = MovieAvailability(
+            movie=movie,
+            platforms=(plat,),
+            cached_at="2026-01-01T00:00:00Z",
+        )
+        ma_dict = ma.to_dict()
+        self.assertEqual(ma_dict["movie"]["tmdb_id"], 101)
+        self.assertEqual(len(ma_dict["platforms"]), 1)
+        self.assertEqual(ma_dict["cached_at"], "2026-01-01T00:00:00Z")
+
+        diff = AvailabilityDiff(
+            year=2025,
+            new_movies=({"tmdb_id": 101},),
+            added_availability=({"tmdb_id": 102, "service": "disney"},),
+            previous_snapshot_at=None,
+            current_snapshot_at="2026-01-02T00:00:00Z",
+        )
+        d_dict = diff.to_dict()
+        self.assertEqual(d_dict["year"], 2025)
+        self.assertEqual(d_dict["new_movies"], [{"tmdb_id": 101}])
+        self.assertIsNone(d_dict["previous_snapshot_at"])
+
+        cs = CacheStatus(
+            transport_mode="tmdb",
+            credentials_configured=True,
+            db_path="data/moviebot.db",
+            movie_count=10,
+            provider_record_count=20,
+            snapshot_count=2,
+            last_sync_at="2026-01-02T00:00:00Z",
+        )
+        cs_dict = cs.to_dict()
+        self.assertEqual(cs_dict["transport_mode"], "tmdb")
+        self.assertTrue(cs_dict["credentials_configured"])
+
+    def test_errors(self):
+        err = AuthRequiredError("Missing token", hint="Set TMDB_ACCESS_TOKEN")
+        self.assertIsInstance(err, MovieBotError)
+        self.assertEqual(err.error_code, "AUTH_REQUIRED")
+        self.assertEqual(err.message, "Missing token")
+        self.assertEqual(err.hint, "Set TMDB_ACCESS_TOKEN")
+        self.assertEqual(str(err), "Missing token")
+
+        self.assertEqual(RateLimitedError("Slow down").error_code, "RATE_LIMITED")
+        self.assertEqual(TransportTimeoutError("Timed out").error_code, "TRANSPORT_TIMEOUT")
+        self.assertEqual(TransportError("Failed").error_code, "TRANSPORT_ERROR")
+        self.assertEqual(InvalidArgumentError("Bad arg").error_code, "INVALID_ARGUMENT")
+        self.assertEqual(NoDataError("Empty").error_code, "NO_DATA")
+
+
+class TestProviders(unittest.TestCase):
+    def test_service_provider_ids(self):
+        self.assertEqual(SERVICE_PROVIDER_IDS[StreamingService.NETFLIX], frozenset({8, 1796}))
+        self.assertEqual(SERVICE_PROVIDER_IDS[StreamingService.AMAZON], frozenset({9, 119, 2100}))
+        self.assertEqual(SERVICE_PROVIDER_IDS[StreamingService.DISNEY], frozenset({337}))
+        self.assertEqual(SERVICE_PROVIDER_IDS[StreamingService.PARAMOUNT], frozenset({531, 2303}))
+
+    def test_extract_flatrate_availability(self):
+        raw = {
+            "results": {
+                "US": {
+                    "flatrate": [
+                        {"provider_id": 8, "provider_name": "Netflix"},
+                        {"provider_id": 9999, "provider_name": "Unknown"},
+                    ],
+                    "rent": [{"provider_id": 337, "provider_name": "Disney+"}],
+                    "buy": [{"provider_id": 9, "provider_name": "Amazon"}],
+                },
+                "GB": {
+                    "flatrate": [
+                        {"provider_id": 119, "provider_name": "Amazon Prime Video"},
+                        {"provider_id": 531, "provider_name": "Paramount+"},
+                    ],
+                    "ads": [{"provider_id": 8, "provider_name": "Netflix"}],
+                    "free": [{"provider_id": 337, "provider_name": "Disney+"}],
+                },
+                "JP": {
+                    "flatrate": [{"provider_id": 337, "provider_name": "Disney+"}],
+                },
+            }
+        }
+        avail = extract_flatrate_availability(raw)
+        self.assertEqual(avail[StreamingService.NETFLIX], {"US"})
+        self.assertEqual(avail[StreamingService.AMAZON], {"GB"})
+        self.assertEqual(avail[StreamingService.DISNEY], {"JP"})
+        self.assertEqual(avail[StreamingService.PARAMOUNT], {"GB"})
+
+    def test_extract_flatrate_availability_empty(self):
+        self.assertEqual(extract_flatrate_availability({}), {})
+        self.assertEqual(extract_flatrate_availability({"results": {}}), {})
+
+
+class TestNordVPN(unittest.TestCase):
+    def test_countries_and_names(self):
+        self.assertEqual(len(NORDVPN_COUNTRIES), 109)
+        for code in NORDVPN_COUNTRIES:
+            self.assertIn(code, COUNTRY_NAMES)
+            self.assertEqual(len(code), 2)
+            self.assertTrue(code.isupper())
+
+    def test_default_priority_countries(self):
+        expected = (
+            "US", "GB", "CA", "AU", "JP", "DE", "FR", "NL", "SG",
+            "PH", "KR", "ES", "IT", "SE", "CH", "BR", "MX", "IN",
+        )
+        self.assertEqual(DEFAULT_PRIORITY_COUNTRIES, expected)
+
+    def test_filter_and_sort_countries_nordvpn_only(self):
+        codes = {"US", "GB", "AL", "XX", "ZZ", "BR", "jp"}
+        prio, other = filter_and_sort_countries(codes, nordvpn_only=True)
+        # US, GB, JP, BR are in DEFAULT_PRIORITY_COUNTRIES in that order
+        self.assertEqual(prio, ("US", "GB", "JP", "BR"))
+        # AL is in NORDVPN_COUNTRIES; XX and ZZ are not
+        self.assertEqual(other, ("AL",))
+
+    def test_filter_and_sort_countries_all(self):
+        codes = {"US", "XX", "AL"}
+        prio, other = filter_and_sort_countries(codes, nordvpn_only=False)
+        self.assertEqual(prio, ("US",))
+        self.assertEqual(other, ("AL", "XX"))
+
+
+if __name__ == "__main__":
+    unittest.main()

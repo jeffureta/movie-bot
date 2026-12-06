@@ -1,0 +1,17 @@
+{
+  "routines": [
+    {
+      "id": "weekly-new-on-streaming",
+      "name": "New on Streaming (Weekly Digest)",
+      "enabled": false,
+      "schedule": {
+        "cron": "0 18 * * 5",
+        "timezone": "UTC",
+        "description": "Every Friday at 18:00 UTC"
+      },
+      "command": "moviebot available --json",
+      "fallback_command": "moviebot diff --json",
+      "presentation": "Group newly available movies by title with SubscribedService and NordVPNRegion country hints."
+    }
+  ]
+}

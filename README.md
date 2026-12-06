@@ -1,0 +1,81 @@
+# movie-bot
+
+A privacy-first CLI and OpenMausBot integration for discovering where newly released movies are streaming across your subscribed services and NordVPN regions.
+
+## Architecture
+
+- **CLI (`moviebot`)**: Deterministic, JSON-capable command-line interface for querying streaming availability, searching titles, computing availability diffs, and inspecting configured platforms/countries.
+- **Transport Layer**: Supports **Mock Mode** (`MOVIEBOT_TRANSPORT=mock`) for offline/CI testing and **Live TMDB Mode** (`MOVIEBOT_TRANSPORT=tmdb`) using TMDB's Watch Providers API.
+- **Local Cache**: SQLite-backed availability snapshot cache (`MOVIEBOT_CACHE_TTL_HOURS`, default `24`) to minimize API calls and enable diffing between snapshots.
+- **OpenMausBot Integration**: Sanitized `SOUL.template.md`, `SKILL.template.md`, and `routines.template.json` templates for natural-language movie discovery.
+
+## Quick Start
+
+### 1. Mock Mode (No API Key Required)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+
+MOVIEBOT_TRANSPORT=mock moviebot available --json
+```
+
+### 2. Live TMDB Mode
+
+1. Copy `.env.example` to `.env`:
+   ```bash
+   cp .env.example .env
+   ```
+2. Set `TMDB_ACCESS_TOKEN` (TMDB v4 Read Access Token) or `TMDB_API_KEY` in `.env`.
+3. Run a query:
+   ```bash
+   moviebot available --json
+   ```
+
+## CLI Reference
+
+All commands support `--json` for machine-readable output.
+
+- `moviebot available [--days N] [--service NAME] [--country CODE] [--json]`
+  List newly released movies currently available on your subscribed flatrate streaming services across configured priority/NordVPN regions.
+- `moviebot search <query> [--json]`
+  Search for a specific movie title and display its flatrate streaming availability by service and country.
+- `moviebot diff [--json]`
+  Compare the latest availability snapshot against the previous snapshot to highlight newly added titles.
+- `moviebot status [--json]`
+  Show current transport mode, cache TTL, candidate limits, and database status.
+- `moviebot platforms [--json]`
+  List configured `SubscribedService` providers.
+- `moviebot countries [--json]`
+  List configured `PriorityRegion` and `NordVPNRegion` country codes.
+
+## OpenMausBot Integration
+
+Templates for integrating `movie-bot` with OpenMausBot live under `docs/openmausbot/`:
+
+- `docs/openmausbot/SOUL.template.md` — Persona, call budget (`<= 5` calls), `AUTH_REQUIRED` handoff, and grouped-by-movie Markdown formatting with NordVPN country hints.
+- `docs/openmausbot/SKILL.template.md` — Intent-to-CLI playbook mapping natural-language requests to `moviebot ... --json` commands.
+- `docs/openmausbot/routines.template.json` — Optional weekly Friday "New on Streaming" digest routine.
+
+Replace `{{WORKSPACE_DIR}}` with your local workspace path when deploying templates.
+
+## Privacy & Safety Guarantees
+
+- **No hardcoded secrets or PII**: Credentials are loaded exclusively from environment variables or `.env` (gitignored).
+- **Local-only state**: Cache databases (`*.db`, `*.sqlite*`) and `data/config.json` are excluded from version control.
+- **Automated hygiene checks**: `tests/test_privacy_hygiene.py` scans the repository for personal paths, email addresses, API tokens, and untracked secret/database artifacts.
+
+## Testing
+
+Run the full test suite:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Run only the privacy hygiene suite:
+
+```bash
+python3 -m unittest tests.test_privacy_hygiene -v
+```
