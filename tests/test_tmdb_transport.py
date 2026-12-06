@@ -178,6 +178,167 @@ class TestTMDBTransport(unittest.TestCase):
             with self.assertRaises(TransportTimeoutError):
                 transport.get_watch_providers(101)
 
+    def test_access_token_401_falls_back_to_api_key_with_warning(self) -> None:
+        transport = TMDBTransport(tmdb_api_key="VALID_API_KEY", tmdb_access_token="BAD_TOKEN")
+        seen_auth: list[tuple[str | None, str]] = []
+
+        def fake_urlopen(req, timeout=None):
+            auth_header = req.get_header("Authorization")
+            seen_auth.append((auth_header, req.full_url))
+            if auth_header == "Bearer BAD_TOKEN":
+                raise HTTPError(
+                    url=req.full_url,
+                    code=401,
+                    msg="Unauthorized",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"status_message":"Invalid token"}'),
+                )
+            return _FakeHTTPResponse({"genres": [{"id": 28, "name": "Action"}]})
+
+        with patch("moviebot.transport.tmdb.urlopen", side_effect=fake_urlopen):
+            with self.assertLogs("moviebot.transport.tmdb", level="WARNING") as logs:
+                data = transport._request_json("/genre/movie/list")
+
+        self.assertEqual(data, {"genres": [{"id": 28, "name": "Action"}]})
+        self.assertEqual(len(seen_auth), 2)
+        self.assertEqual(seen_auth[0][0], "Bearer BAD_TOKEN")
+        self.assertIsNone(seen_auth[1][0])
+        self.assertIn("api_key=VALID_API_KEY", seen_auth[1][1])
+        self.assertTrue(any("falling back to TMDB_API_KEY" in msg for msg in logs.output))
+
+    def test_session_sticky_fallback_skips_access_token_on_subsequent_calls(self) -> None:
+        transport = TMDBTransport(tmdb_api_key="VALID_API_KEY", tmdb_access_token="BAD_TOKEN")
+        seen_headers: list[str | None] = []
+
+        def fake_urlopen(req, timeout=None):
+            auth_header = req.get_header("Authorization")
+            seen_headers.append(auth_header)
+            if auth_header == "Bearer BAD_TOKEN":
+                raise HTTPError(
+                    url=req.full_url,
+                    code=401,
+                    msg="Unauthorized",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"status_message":"Invalid token"}'),
+                )
+            return _FakeHTTPResponse({"ok": True})
+
+        with patch("moviebot.transport.tmdb.urlopen", side_effect=fake_urlopen):
+            with self.assertLogs("moviebot.transport.tmdb", level="WARNING"):
+                first = transport._request_json("/first")
+            second = transport._request_json("/second")
+
+        self.assertEqual(first, {"ok": True})
+        self.assertEqual(second, {"ok": True})
+        self.assertEqual(seen_headers, ["Bearer BAD_TOKEN", None, None])
+
+    def test_both_credentials_401_raises_auth_required_without_leaking_secrets(self) -> None:
+        transport = TMDBTransport(tmdb_api_key="SECRET_V3_KEY", tmdb_access_token="SECRET_V4_TOKEN")
+
+        def fake_urlopen(req, timeout=None):
+            if req.get_header("Authorization"):
+                raise HTTPError(
+                    url=req.full_url,
+                    code=401,
+                    msg="Unauthorized",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"status_message":"Bad token Bearer SECRET_V4_TOKEN"}'),
+                )
+            raise HTTPError(
+                url=req.full_url,
+                code=401,
+                msg="Unauthorized",
+                hdrs=None,
+                fp=io.BytesIO(b'{"status_message":"Invalid API key: SECRET_V3_KEY"}'),
+            )
+
+        with patch("moviebot.transport.tmdb.urlopen", side_effect=fake_urlopen):
+            with self.assertLogs("moviebot.transport.tmdb", level="WARNING"):
+                with self.assertRaises(AuthRequiredError) as ctx:
+                    transport._request_json("/genre/movie/list")
+
+        msg = str(ctx.exception)
+        self.assertIn("TMDB_ACCESS_TOKEN", msg)
+        self.assertIn("TMDB_API_KEY", msg)
+        self.assertIn("Invalid API key", msg)
+        self.assertNotIn("SECRET_V3_KEY", msg)
+        self.assertNotIn("SECRET_V4_TOKEN", msg)
+
+    def test_single_credential_401_names_env_var_and_status_message(self) -> None:
+        transport = TMDBTransport(tmdb_access_token="BAD_SINGLE_TOKEN")
+
+        def fake_urlopen(req, timeout=None):
+            raise HTTPError(
+                url=req.full_url,
+                code=401,
+                msg="Unauthorized",
+                hdrs=None,
+                fp=io.BytesIO(b'{"status_message":"Invalid access token provided"}'),
+            )
+
+        with patch("moviebot.transport.tmdb.urlopen", side_effect=fake_urlopen):
+            with self.assertRaises(AuthRequiredError) as ctx:
+                transport._request_json("/genre/movie/list")
+
+        msg = str(ctx.exception)
+        self.assertIn("TMDB_ACCESS_TOKEN", msg)
+        self.assertNotIn("TMDB_API_KEY", msg)
+        self.assertIn("Invalid access token provided", msg)
+
+    def test_mismatch_hints_for_swapped_credentials(self) -> None:
+        hex32 = "a" * 32
+        jwt_tok = ".".join(["eyJhbGciOiJIUzI1NiJ9", "eyJhdWQiOiIxMjMifQ", "sig_part-1"])
+
+        t1 = TMDBTransport(tmdb_access_token=hex32)
+        t2 = TMDBTransport(tmdb_api_key=jwt_tok)
+
+        def fake_401(req, timeout=None):
+            raise HTTPError(
+                url=req.full_url,
+                code=401,
+                msg="Unauthorized",
+                hdrs=None,
+                fp=io.BytesIO(b'{"status_message":"Invalid"}'),
+            )
+
+        with patch("moviebot.transport.tmdb.urlopen", side_effect=fake_401):
+            with self.assertRaises(AuthRequiredError) as ctx1:
+                t1._request_json("/genre/movie/list")
+            with self.assertRaises(AuthRequiredError) as ctx2:
+                t2._request_json("/genre/movie/list")
+
+        self.assertIn("32-character v3 API key", ctx1.exception.hint)
+        self.assertIn("JWT Read Access Token", ctx2.exception.hint)
+
+    def test_redacts_bearer_and_raw_secrets_in_errors(self) -> None:
+        transport = TMDBTransport(tmdb_access_token="RAW_SECRET_ABC")
+
+        def fake_urlopen(req, timeout=None):
+            raise HTTPError(
+                url=req.full_url,
+                code=401,
+                msg="Unauthorized",
+                hdrs=None,
+                fp=io.BytesIO(b'{"status_message":"Rejected Bearer some.jwt.token and RAW_SECRET_ABC"}'),
+            )
+
+        with patch("moviebot.transport.tmdb.urlopen", side_effect=fake_urlopen):
+            with self.assertRaises(AuthRequiredError) as ctx:
+                transport._request_json("/genre/movie/list")
+
+        msg = str(ctx.exception)
+        self.assertNotIn("some.jwt.token", msg)
+        self.assertNotIn("RAW_SECRET_ABC", msg)
+        self.assertIn("Bearer REDACTED", msg)
+
+    def test_init_accepts_config_object(self) -> None:
+        from moviebot.config import MovieBotConfig
+
+        cfg = MovieBotConfig(tmdb_api_key="  cfg-key  ", tmdb_access_token="  cfg-tok  ")
+        transport = TMDBTransport(cfg)
+        self.assertEqual(transport._api_key, "cfg-key")
+        self.assertEqual(transport._access_token, "cfg-tok")
+
 
 if __name__ == "__main__":
     unittest.main()

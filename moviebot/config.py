@@ -55,6 +55,22 @@ def _parse_dotenv(path: Path) -> dict[str, str]:
     return result
 
 
+def _normalize_credential(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    lowered = text.lower()
+    if (
+        lowered.startswith("your_")
+        or lowered.endswith("_here")
+        or lowered in {"changeme", "replace_me", "placeholder"}
+    ):
+        return None
+    return text
+
+
 def _parse_priority_countries(value: Any) -> tuple[str, ...]:
     if isinstance(value, str):
         items = [part.strip().upper() for part in value.split(",") if part.strip()]
@@ -91,15 +107,16 @@ def load_config(
         if isinstance(raw_json, dict):
             for key in values:
                 if key in raw_json and raw_json[key] is not None:
-                    values[key] = (
-                        _parse_priority_countries(raw_json[key])
-                        if key == "priority_countries"
-                        else raw_json[key]
-                    )
+                    if key == "priority_countries":
+                        values[key] = _parse_priority_countries(raw_json[key])
+                    elif key in ("tmdb_access_token", "tmdb_api_key"):
+                        values[key] = _normalize_credential(raw_json[key])
+                    else:
+                        values[key] = raw_json[key]
 
     env_key_map: dict[str, tuple[str, Any]] = {
-        "TMDB_ACCESS_TOKEN": ("tmdb_access_token", str),
-        "TMDB_API_KEY": ("tmdb_api_key", str),
+        "TMDB_ACCESS_TOKEN": ("tmdb_access_token", _normalize_credential),
+        "TMDB_API_KEY": ("tmdb_api_key", _normalize_credential),
         "MOVIEBOT_TRANSPORT": ("transport_mode", str),
         "MOVIEBOT_DB_PATH": ("db_path", str),
         "MOVIEBOT_CACHE_TTL_HOURS": ("cache_ttl_hours", int),
