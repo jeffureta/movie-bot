@@ -6,7 +6,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from moviebot.models import Movie, StreamingService
+from moviebot.models import (
+    CountryVerification,
+    Movie,
+    StreamingService,
+    VerificationSource,
+    VerificationStatus,
+)
 
 
 class MovieStore:
@@ -59,6 +65,20 @@ class MovieStore:
                     year INTEGER NOT NULL,
                     created_at TEXT NOT NULL,
                     availability_json TEXT NOT NULL
+                );
+                """
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS availability_verifications (
+                    tmdb_id INTEGER NOT NULL,
+                    service TEXT NOT NULL,
+                    country_code TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    detail TEXT NOT NULL,
+                    checked_at TEXT NOT NULL,
+                    PRIMARY KEY (tmdb_id, service, country_code)
                 );
                 """
             )
@@ -219,10 +239,76 @@ class MovieStore:
             for row in rows
         ]
 
+    def upsert_verification(
+        self,
+        tmdb_id: int,
+        service: StreamingService,
+        verification: CountryVerification,
+    ) -> None:
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO availability_verifications (
+                    tmdb_id, service, country_code, status, source, detail, checked_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(tmdb_id, service, country_code) DO UPDATE SET
+                    status = excluded.status,
+                    source = excluded.source,
+                    detail = excluded.detail,
+                    checked_at = excluded.checked_at;
+                """,
+                (
+                    tmdb_id,
+                    service.value,
+                    verification.country.upper(),
+                    verification.status.value,
+                    verification.source.value,
+                    verification.detail,
+                    verification.checked_at,
+                ),
+            )
+
+    def get_fresh_verification(
+        self,
+        tmdb_id: int,
+        service: StreamingService,
+        country_code: str,
+        ttl_hours: int,
+        now: datetime | None = None,
+    ) -> CountryVerification | None:
+        row = self._conn.execute(
+            """
+            SELECT country_code, status, source, detail, checked_at
+            FROM availability_verifications
+            WHERE tmdb_id = ? AND service = ? AND country_code = ?;
+            """,
+            (tmdb_id, service.value, country_code.upper()),
+        ).fetchone()
+        if row is None:
+            return None
+        checked_dt = datetime.fromisoformat(str(row["checked_at"]))
+        if checked_dt.tzinfo is None:
+            checked_dt = checked_dt.replace(tzinfo=timezone.utc)
+        ref_now = now or datetime.now(timezone.utc)
+        if ref_now.tzinfo is None:
+            ref_now = ref_now.replace(tzinfo=timezone.utc)
+        if (ref_now - checked_dt) > timedelta(hours=ttl_hours):
+            return None
+        return CountryVerification(
+            country=str(row["country_code"]),
+            status=VerificationStatus(row["status"]),
+            source=VerificationSource(row["source"]),
+            checked_at=str(row["checked_at"]),
+            detail=str(row["detail"]),
+        )
+
     def get_stats(self) -> dict[str, Any]:
         movie_count = int(self._conn.execute("SELECT COUNT(*) FROM movies;").fetchone()[0])
         provider_count = int(self._conn.execute("SELECT COUNT(*) FROM watch_providers;").fetchone()[0])
         snapshot_count = int(self._conn.execute("SELECT COUNT(*) FROM sync_snapshots;").fetchone()[0])
+        verification_count = int(
+            self._conn.execute("SELECT COUNT(*) FROM availability_verifications;").fetchone()[0]
+        )
         last_sync_row = self._conn.execute(
             "SELECT MAX(created_at) AS last_sync_at FROM sync_snapshots;"
         ).fetchone()
@@ -231,6 +317,7 @@ class MovieStore:
             "movie_count": movie_count,
             "provider_record_count": provider_count,
             "snapshot_count": snapshot_count,
+            "verification_record_count": verification_count,
             "last_sync_at": last_sync_at,
         }
 

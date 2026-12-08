@@ -10,3 +10,7 @@ Canonical domain dictionary for `movie-bot`.
 - **`PriorityRegion`**: An ordered subset of `NordVPNRegion` codes configured via `MOVIEBOT_PRIORITY_COUNTRIES` that are queried and surfaced first when checking availability.
 - **`AvailabilitySnapshot`**: A point-in-time record of `FlatrateAvailability` results for candidate movies across `PriorityRegion`s, persisted in the local SQLite cache with a TTL (`MOVIEBOT_CACHE_TTL_HOURS`).
 - **`AvailabilityDiff`**: The delta between two `AvailabilitySnapshot` records, identifying movies or `(movie, service, country)` tuples newly added since the previous snapshot.
+
+- **VerificationStatus**: Outcome of regional playback/catalog verification (`verified`, `unavailable`, `inconclusive`).
+- **VerificationSource**: Backend used to verify regional availability (`nordvpn_socks5`, `justwatch_graphql`, `mock`).
+- **AvailabilityVerification**: Cached per-`(movie, service, country)` verification record (`CountryVerification` / `VerificationReport`) with status, source, timestamp, and detail.

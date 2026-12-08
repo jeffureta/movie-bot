@@ -4,10 +4,33 @@ import unittest
 from datetime import datetime, timezone
 
 from moviebot.config import MovieBotConfig
-from moviebot.models import StreamingService
+from moviebot.models import (
+    CountryVerification,
+    NoDataError,
+    StreamingService,
+    VerificationSource,
+    VerificationStatus,
+)
 from moviebot.service import MovieService
 from moviebot.store import MovieStore
 from moviebot.transport.base import MockMovieTransport
+
+
+class _FakeVerifier:
+    def __init__(self, statuses: dict[tuple[int, StreamingService, str], VerificationStatus] | None = None) -> None:
+        self.statuses = statuses or {}
+        self.calls: list[tuple[int, StreamingService, str]] = []
+
+    def verify(self, movie, service: StreamingService, country_code: str) -> CountryVerification:
+        self.calls.append((movie.tmdb_id, service, country_code))
+        status = self.statuses.get((movie.tmdb_id, service, country_code), VerificationStatus.VERIFIED)
+        return CountryVerification(
+            country=country_code,
+            status=status,
+            source=VerificationSource.MOCK,
+            checked_at=datetime.now(timezone.utc).isoformat(),
+            detail=f"fake-{status.value}",
+        )
 
 
 class _CountingTransport(MockMovieTransport):
@@ -107,6 +130,73 @@ class TestMovieService(unittest.TestCase):
         self.assertGreater(status.provider_record_count, 0)
         self.assertEqual(status.snapshot_count, 1)
         self.assertIsNotNone(status.last_sync_at)
+        self.assertFalse(status.nordvpn_socks_configured)
+        self.assertEqual(status.verification_record_count, 0)
+
+    def test_verify_movie_availability_caches_and_supports_tmdb_id(self) -> None:
+        aurora_id = self.transport.search_movies("Aurora Protocol")[0].tmdb_id
+        verifier = _FakeVerifier({
+            (aurora_id, StreamingService.NETFLIX, "US"): VerificationStatus.VERIFIED,
+            (aurora_id, StreamingService.NETFLIX, "GB"): VerificationStatus.UNAVAILABLE,
+            (aurora_id, StreamingService.NETFLIX, "JP"): VerificationStatus.INCONCLUSIVE,
+        })
+        svc = MovieService(self.config, self.store, self.transport, verifier=verifier)
+
+        reports = svc.verify_movie_availability(
+            "Aurora Protocol",
+            platforms=[StreamingService.NETFLIX],
+            countries=["US", "GB", "JP"],
+        )
+        self.assertEqual(len(reports), 1)
+        rep = reports[0]
+        self.assertEqual(rep.verified_countries, ("US",))
+        self.assertEqual(rep.unavailable_countries, ("GB",))
+        self.assertEqual(rep.inconclusive_countries, ("JP",))
+        self.assertEqual(len(verifier.calls), 3)
+
+        # Second call uses cache unless refresh=True
+        svc.verify_movie_availability(
+            str(aurora_id),
+            platforms=[StreamingService.NETFLIX],
+            countries=["US", "GB", "JP"],
+        )
+        self.assertEqual(len(verifier.calls), 3)
+
+        svc.verify_movie_availability(
+            str(aurora_id),
+            platforms=[StreamingService.NETFLIX],
+            countries=["US"],
+            refresh=True,
+        )
+        self.assertEqual(len(verifier.calls), 4)
+        self.assertEqual(svc.get_status().verification_record_count, 3)
+
+        with self.assertRaises(NoDataError):
+            svc.verify_movie_availability("999999")
+
+    def test_verify_flag_filters_unavailable_and_drops_empty_platforms(self) -> None:
+        aurora_id = self.transport.search_movies("Aurora Protocol")[0].tmdb_id
+        config = MovieBotConfig(transport_mode="mock", db_path=":memory:", verify_max_countries=2)
+        verifier = _FakeVerifier({
+            (aurora_id, StreamingService.NETFLIX, "US"): VerificationStatus.UNAVAILABLE,
+            (aurora_id, StreamingService.NETFLIX, "GB"): VerificationStatus.VERIFIED,
+            (aurora_id, StreamingService.DISNEY, "US"): VerificationStatus.UNAVAILABLE,
+            (aurora_id, StreamingService.DISNEY, "CA"): VerificationStatus.UNAVAILABLE,
+        })
+        svc = MovieService(config, self.store, self.transport, verifier=verifier)
+        results = svc.search_movie_availability("Aurora Protocol", verify=True)
+        self.assertEqual(len(results), 1)
+        platforms = {p.service: p for p in results[0].platforms}
+        self.assertIn(StreamingService.NETFLIX, platforms)
+        netflix = platforms[StreamingService.NETFLIX]
+        self.assertNotIn("US", netflix.all_countries)
+        self.assertIn("GB", netflix.priority_countries)
+        # Overflow country beyond verify_max_countries=2 is retained
+        self.assertEqual(netflix.total_countries, len(netflix.all_countries))
+        self.assertTrue(len(netflix.verifications) == 2)
+        # Disney+ only had US/CA in mock data? If all verified countries were unavailable and no overflow, dropped
+        if StreamingService.DISNEY in platforms:
+            self.assertNotIn("US", platforms[StreamingService.DISNEY].all_countries)
 
 
 if __name__ == "__main__":

@@ -186,5 +186,140 @@ class TestNordVPN(unittest.TestCase):
         self.assertEqual(other, ("AL", "XX"))
 
 
+class TestVerificationModels(unittest.TestCase):
+    def test_verification_enums(self):
+        from moviebot.models import VerificationSource, VerificationStatus
+
+        self.assertEqual(VerificationStatus.VERIFIED.value, "verified")
+        self.assertEqual(VerificationStatus.UNAVAILABLE.value, "unavailable")
+        self.assertEqual(VerificationStatus.INCONCLUSIVE.value, "inconclusive")
+
+        self.assertEqual(VerificationSource.NORDVPN_SOCKS5.value, "nordvpn_socks5")
+        self.assertEqual(VerificationSource.JUSTWATCH_GRAPHQL.value, "justwatch_graphql")
+        self.assertEqual(VerificationSource.MOCK.value, "mock")
+
+    def test_country_verification_to_dict(self):
+        from moviebot.models import (
+            CountryVerification,
+            VerificationSource,
+            VerificationStatus,
+        )
+
+        cv = CountryVerification(
+            country="US",
+            status=VerificationStatus.VERIFIED,
+            source=VerificationSource.NORDVPN_SOCKS5,
+            checked_at="2026-12-08T15:00:00+00:00",
+            detail="HTTP 200",
+        )
+        self.assertEqual(
+            cv.to_dict(),
+            {
+                "country": "US",
+                "status": "verified",
+                "source": "nordvpn_socks5",
+                "checked_at": "2026-12-08T15:00:00+00:00",
+                "detail": "HTTP 200",
+            },
+        )
+
+    def test_verification_report_to_dict(self):
+        from moviebot.models import (
+            CountryVerification,
+            Movie,
+            StreamingService,
+            VerificationReport,
+            VerificationSource,
+            VerificationStatus,
+        )
+
+        movie = Movie(
+            tmdb_id=101,
+            title="Example",
+            release_date="2025-01-01",
+            release_year=2025,
+            vote_average=7.5,
+            vote_count=100,
+            popularity=50.0,
+            genres=("Drama",),
+            overview="Overview",
+        )
+        cv = CountryVerification(
+            country="US",
+            status=VerificationStatus.VERIFIED,
+            source=VerificationSource.MOCK,
+            checked_at="2026-12-08T15:00:00+00:00",
+        )
+        report = VerificationReport(
+            movie=movie,
+            service=StreamingService.NETFLIX,
+            verifications=(cv,),
+            verified_countries=("US",),
+            unavailable_countries=(),
+            inconclusive_countries=(),
+        )
+        d = report.to_dict()
+        self.assertEqual(d["movie"]["tmdb_id"], 101)
+        self.assertEqual(d["service"], "netflix")
+        self.assertEqual(d["display_name"], "Netflix")
+        self.assertEqual(len(d["verifications"]), 1)
+        self.assertEqual(d["verified_countries"], ["US"])
+        self.assertEqual(d["unavailable_countries"], [])
+        self.assertEqual(d["inconclusive_countries"], [])
+
+    def test_platform_availability_verifications_optional(self):
+        from moviebot.models import (
+            CountryVerification,
+            PlatformAvailability,
+            StreamingService,
+            VerificationSource,
+            VerificationStatus,
+        )
+
+        pa_empty = PlatformAvailability(
+            service=StreamingService.NETFLIX,
+            priority_countries=("US",),
+            other_countries=(),
+            all_countries=("US",),
+            total_countries=1,
+        )
+        self.assertNotIn("verifications", pa_empty.to_dict())
+
+        cv = CountryVerification(
+            country="US",
+            status=VerificationStatus.VERIFIED,
+            source=VerificationSource.MOCK,
+            checked_at="2026-12-08T15:00:00+00:00",
+        )
+        pa_with = PlatformAvailability(
+            service=StreamingService.NETFLIX,
+            priority_countries=("US",),
+            other_countries=(),
+            all_countries=("US",),
+            total_countries=1,
+            verifications=(cv,),
+        )
+        self.assertIn("verifications", pa_with.to_dict())
+        self.assertEqual(len(pa_with.to_dict()["verifications"]), 1)
+
+    def test_cache_status_verification_fields(self):
+        from moviebot.models import CacheStatus
+
+        cs = CacheStatus(
+            transport_mode="tmdb",
+            credentials_configured=True,
+            db_path="data/moviebot.db",
+            movie_count=10,
+            provider_record_count=20,
+            snapshot_count=2,
+            last_sync_at=None,
+            nordvpn_socks_configured=True,
+            verification_record_count=5,
+        )
+        d = cs.to_dict()
+        self.assertTrue(d["nordvpn_socks_configured"])
+        self.assertEqual(d["verification_record_count"], 5)
+
+
 if __name__ == "__main__":
     unittest.main()

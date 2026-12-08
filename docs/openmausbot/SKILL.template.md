@@ -8,6 +8,8 @@ Maps natural-language user intents to deterministic `moviebot` CLI commands in `
 | :--- | :--- |
 | *"Which new movies are available now on streaming"* | `moviebot available --json` |
 | *"Where can I watch `<title>`?"* | `moviebot search "<title>" --json` |
+| *"Verify where `<title>` is actually streaming"* | `moviebot verify "<title>" --json` |
+| *"Search `<title>` and verify regional availability"* | `moviebot search "<title>" --verify --json` |
 | *"What's newly added on Netflix?"* | `moviebot available --service Netflix --json` (or `moviebot diff --json`) |
 | *"What changed since last check?"* | `moviebot diff --json` |
 | *"Which streaming services are configured?"* | `moviebot platforms --json` |

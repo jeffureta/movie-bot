@@ -79,3 +79,19 @@ Run only the privacy hygiene suite:
 ```bash
 python3 -m unittest tests.test_privacy_hygiene -v
 ```
+
+## Regional Verification (`verify` & `--verify`)
+
+Verify whether a movie is actually available in specific NordVPN countries:
+
+```bash
+moviebot verify "Inception" --platform netflix --country US,GB,JP
+moviebot search "Inception" --verify --json
+moviebot available --verify --limit 5
+```
+
+### Verification Environment Variables
+
+- `NORDVPN_SOCKS_USER` / `NORDVPN_SOCKS_PASS`: Optional NordVPN SOCKS5 proxy credentials for live regional verification.
+- `MOVIEBOT_VERIFY_TTL_HOURS`: Cache TTL for verification records (default: `12`).
+- `MOVIEBOT_VERIFY_MAX_COUNTRIES`: Maximum countries to verify per `(movie, platform)` when `--country` is not specified (default: `5`).

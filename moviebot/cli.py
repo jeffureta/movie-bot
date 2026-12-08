@@ -16,11 +16,14 @@ from moviebot.models import (
     MovieBotError,
     PlatformAvailability,
     StreamingService,
+    VerificationReport,
+    VerificationStatus,
 )
 from moviebot.nordvpn import COUNTRY_NAMES, DEFAULT_PRIORITY_COUNTRIES
 from moviebot.service import MovieService
 from moviebot.store import MovieStore
 from moviebot.transport import MockMovieTransport, MovieTransport, TMDBTransport
+from moviebot.verify.verifier import build_verifier
 
 
 def _build_common_parser() -> argparse.ArgumentParser:
@@ -50,11 +53,20 @@ def build_parser() -> argparse.ArgumentParser:
     avail.add_argument("--limit", type=int, default=None)
     avail.add_argument("--refresh", action="store_true")
     avail.add_argument("--no-snapshot", action="store_true")
+    avail.add_argument("--verify", action="store_true")
 
     search = subparsers.add_parser("search", parents=[common], help="Search movie availability")
     search.add_argument("query", type=str)
     search.add_argument("--year", type=int, default=None)
     search.add_argument("--refresh", action="store_true")
+    search.add_argument("--verify", action="store_true")
+
+    verify = subparsers.add_parser("verify", parents=[common], help="Verify regional streaming availability")
+    verify.add_argument("target", type=str, help="Movie title or TMDB ID")
+    verify.add_argument("--year", type=int, default=None)
+    verify.add_argument("--platform", action="append", dest="platforms", default=None)
+    verify.add_argument("--country", action="append", dest="countries", default=None)
+    verify.add_argument("--refresh", action="store_true")
 
     diff = subparsers.add_parser("diff", parents=[common], help="Show availability diff")
     diff.add_argument("--year", type=int, default=None)
@@ -85,16 +97,56 @@ def _parse_platforms(raw_platforms: list[str] | None) -> list[StreamingService] 
     return parsed or None
 
 
+def _parse_countries(raw_countries: list[str] | None) -> list[str] | None:
+    if not raw_countries:
+        return None
+    parsed: list[str] = []
+    for item in raw_countries:
+        for part in item.split(","):
+            token = part.strip().upper()
+            if token:
+                parsed.append(token)
+    return parsed or None
+
+
 def _format_platform_line(p: PlatformAvailability) -> str:
+    status_by_country = {v.country: v.status for v in p.verifications}
+
+    def _fmt(code: str) -> str:
+        st = status_by_country.get(code)
+        if st == VerificationStatus.VERIFIED:
+            return f"{code} [verified]"
+        if st == VerificationStatus.INCONCLUSIVE:
+            return f"{code} [inconclusive]"
+        return code
+
     if p.priority_countries:
-        shown = ", ".join(p.priority_countries)
+        shown = ", ".join(_fmt(c) for c in p.priority_countries)
         extra = len(p.other_countries)
         suffix = f" (+{extra} more)" if extra > 0 else ""
         return f"- {p.service.display_name} -> {shown}{suffix}"
-    shown = ", ".join(p.all_countries[:5])
+    shown = ", ".join(_fmt(c) for c in p.all_countries[:5])
     extra = max(0, len(p.all_countries) - 5)
     suffix = f" (+{extra} more)" if extra > 0 else ""
     return f"- {p.service.display_name} -> {shown}{suffix}"
+
+
+def _format_verification_reports_markdown(reports: list[VerificationReport]) -> str:
+    if not reports:
+        return "No verification results."
+    blocks: list[str] = []
+    for rep in reports:
+        m = rep.movie
+        sources = sorted({v.source.value for v in rep.verifications})
+        source_label = ", ".join(sources) if sources else "unknown"
+        lines = [
+            f"### {m.title} ({m.release_date}) — {rep.service.display_name} [{source_label}]",
+            f"- Verified: {', '.join(rep.verified_countries) if rep.verified_countries else 'None'}",
+            f"- Unavailable: {', '.join(rep.unavailable_countries) if rep.unavailable_countries else 'None'}",
+            f"- Inconclusive: {', '.join(rep.inconclusive_countries) if rep.inconclusive_countries else 'None'}",
+        ]
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
 
 
 def _format_movies_markdown(items: list[MovieAvailability]) -> str:
@@ -129,9 +181,11 @@ def _format_status_markdown(status: CacheStatus) -> str:
             "## MovieBot Status",
             f"- Transport: {status.transport_mode}",
             f"- Credentials configured: {status.credentials_configured}",
+            f"- NordVPN SOCKS5 configured: {status.nordvpn_socks_configured}",
             f"- Database: {status.db_path}",
             f"- Movies cached: {status.movie_count}",
             f"- Provider records: {status.provider_record_count}",
+            f"- Verification records: {status.verification_record_count}",
             f"- Snapshots: {status.snapshot_count}",
             f"- Last sync: {status.last_sync_at or 'Never'}",
         ]
@@ -186,7 +240,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         store = MovieStore(config.db_path)
         try:
             transport = _build_transport(config)
-            service = MovieService(config, store, transport)
+            verifier = build_verifier(config)
+            service = MovieService(config, store, transport, verifier=verifier)
 
             if args.command == "available":
                 platforms = _parse_platforms(args.platforms)
@@ -200,6 +255,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     limit=args.limit,
                     refresh=args.refresh,
                     record_snapshot=not args.no_snapshot,
+                    verify=args.verify,
                 )
                 if use_json:
                     _emit_json({"ok": True, "data": [i.to_dict() for i in items]})
@@ -212,11 +268,28 @@ def main(argv: Sequence[str] | None = None) -> int:
                     query=args.query,
                     year=args.year,
                     refresh=args.refresh,
+                    verify=args.verify,
                 )
                 if use_json:
                     _emit_json({"ok": True, "data": [i.to_dict() for i in items]})
                 else:
                     print(_format_movies_markdown(items))
+                return 0
+
+            if args.command == "verify":
+                platforms = _parse_platforms(args.platforms)
+                countries = _parse_countries(args.countries)
+                reports = service.verify_movie_availability(
+                    target=args.target,
+                    platforms=platforms,
+                    countries=countries,
+                    year=args.year,
+                    refresh=args.refresh,
+                )
+                if use_json:
+                    _emit_json({"ok": True, "data": [r.to_dict() for r in reports]})
+                else:
+                    print(_format_verification_reports_markdown(reports))
                 return 0
 
             if args.command == "diff":

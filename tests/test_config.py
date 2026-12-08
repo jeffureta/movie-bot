@@ -135,6 +135,71 @@ class TestConfig(unittest.TestCase):
             self.assertIsNone(cfg.tmdb_access_token)
             self.assertFalse(cfg.has_tmdb_credentials)
 
+    def test_nordvpn_socks_and_verify_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = load_config(base_dir=Path(tmp), env={})
+            self.assertIsNone(cfg.nordvpn_socks_user)
+            self.assertIsNone(cfg.nordvpn_socks_pass)
+            self.assertEqual(cfg.nordvpn_socks_hosts, ())
+            self.assertEqual(cfg.verify_ttl_hours, 6)
+            self.assertEqual(cfg.verify_max_countries, 5)
+            self.assertEqual(cfg.verify_timeout_seconds, 10)
+            self.assertFalse(cfg.has_nordvpn_socks_credentials)
+
+            safe = cfg.to_safe_dict()
+            self.assertFalse(safe["has_nordvpn_socks_credentials"])
+            self.assertEqual(safe["verify_ttl_hours"], 6)
+            self.assertEqual(safe["verify_max_countries"], 5)
+            self.assertEqual(safe["verify_timeout_seconds"], 10)
+
+    def test_nordvpn_socks_credentials_and_safe_dict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = load_config(
+                base_dir=Path(tmp),
+                env={
+                    "NORDVPN_SOCKS_USER": "nord_user_secret",
+                    "NORDVPN_SOCKS_PASS": "nord_pass_secret",
+                    "MOVIEBOT_NORDVPN_SOCKS_HOSTS": "us=us.socks.nordhold.net, gb=uk.socks.nordhold.net",
+                    "MOVIEBOT_VERIFY_TTL_HOURS": "12",
+                    "MOVIEBOT_VERIFY_MAX_COUNTRIES": "8",
+                    "MOVIEBOT_VERIFY_TIMEOUT_SECONDS": "20",
+                },
+            )
+            self.assertEqual(cfg.nordvpn_socks_user, "nord_user_secret")
+            self.assertEqual(cfg.nordvpn_socks_pass, "nord_pass_secret")
+            self.assertTrue(cfg.has_nordvpn_socks_credentials)
+            self.assertEqual(
+                cfg.nordvpn_socks_hosts,
+                (("US", "us.socks.nordhold.net"), ("GB", "uk.socks.nordhold.net")),
+            )
+            self.assertEqual(cfg.verify_ttl_hours, 12)
+            self.assertEqual(cfg.verify_max_countries, 8)
+            self.assertEqual(cfg.verify_timeout_seconds, 20)
+
+            safe = cfg.to_safe_dict()
+            serialized = json.dumps(safe)
+            self.assertNotIn("nord_user_secret", serialized)
+            self.assertNotIn("nord_pass_secret", serialized)
+            self.assertTrue(safe["has_nordvpn_socks_credentials"])
+
+    def test_nordvpn_socks_hosts_json_dict_and_placeholder_creds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = load_config(
+                base_dir=Path(tmp),
+                env={
+                    "NORDVPN_SOCKS_USER": "your_nordvpn_user_here",
+                    "NORDVPN_SOCKS_PASS": "real_pass",
+                    "MOVIEBOT_NORDVPN_SOCKS_HOSTS": '{"jp": "jp.socks.nordhold.net", "de": "de.socks.nordhold.net"}',
+                },
+            )
+            self.assertIsNone(cfg.nordvpn_socks_user)
+            self.assertEqual(cfg.nordvpn_socks_pass, "real_pass")
+            self.assertFalse(cfg.has_nordvpn_socks_credentials)
+            self.assertEqual(
+                cfg.nordvpn_socks_hosts,
+                (("JP", "jp.socks.nordhold.net"), ("DE", "de.socks.nordhold.net")),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

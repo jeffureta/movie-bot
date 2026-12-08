@@ -64,7 +64,15 @@ class TestCLI(unittest.TestCase):
             db_path = str(Path(tmpdir) / "test.db")
             code_s, out_s = self._run_cli(["status", "--transport", "mock", "--db", db_path, "--json"])
             self.assertEqual(code_s, 0)
-            self.assertTrue(json.loads(out_s)["ok"])
+            status_payload = json.loads(out_s)
+            self.assertTrue(status_payload["ok"])
+            self.assertIn("nordvpn_socks_configured", status_payload["data"])
+            self.assertIn("verification_record_count", status_payload["data"])
+
+            code_smd, out_smd = self._run_cli(["status", "--transport", "mock", "--db", db_path])
+            self.assertEqual(code_smd, 0)
+            self.assertIn("NordVPN SOCKS5 configured:", out_smd)
+            self.assertIn("Verification records:", out_smd)
 
             code_p, out_p = self._run_cli(["platforms", "--json"])
             self.assertEqual(code_p, 0)
@@ -84,6 +92,73 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         payload = json.loads(proc.stdout)
         self.assertTrue(payload["ok"])
+
+    def test_verify_subcommand_json_and_markdown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            code, out = self._run_cli(
+                [
+                    "verify",
+                    "Aurora Protocol",
+                    "--platform",
+                    "netflix",
+                    "--country",
+                    "US,GB",
+                    "--transport",
+                    "mock",
+                    "--db",
+                    db_path,
+                    "--json",
+                ]
+            )
+            self.assertEqual(code, 0)
+            payload = json.loads(out)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(len(payload["data"]), 1)
+            self.assertEqual(payload["data"][0]["service"], "netflix")
+
+            code_md, out_md = self._run_cli(
+                [
+                    "verify",
+                    "Aurora Protocol",
+                    "--platform",
+                    "netflix",
+                    "--country",
+                    "US",
+                    "--country",
+                    "GB",
+                    "--transport",
+                    "mock",
+                    "--db",
+                    db_path,
+                ]
+            )
+            self.assertEqual(code_md, 0)
+            self.assertIn("Aurora Protocol", out_md)
+            self.assertIn("Netflix", out_md)
+
+    def test_search_and_available_with_verify_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            code_s, out_s = self._run_cli(
+                ["search", "Aurora", "--verify", "--transport", "mock", "--db", db_path, "--json"]
+            )
+            self.assertEqual(code_s, 0)
+            payload_s = json.loads(out_s)
+            self.assertTrue(payload_s["ok"])
+            self.assertIn("verifications", payload_s["data"][0]["platforms"][0])
+
+            code_smd, out_smd = self._run_cli(
+                ["search", "Aurora", "--verify", "--transport", "mock", "--db", db_path]
+            )
+            self.assertEqual(code_smd, 0)
+            self.assertIn("[verified]", out_smd)
+
+            code_a, out_a = self._run_cli(
+                ["available", "--verify", "--transport", "mock", "--db", db_path, "--json"]
+            )
+            self.assertEqual(code_a, 0)
+            self.assertTrue(json.loads(out_a)["ok"])
 
 
 if __name__ == "__main__":

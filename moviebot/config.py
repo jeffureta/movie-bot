@@ -21,14 +21,25 @@ class MovieBotConfig:
     max_candidates: int = 100
     timeout_seconds: int = 15
     priority_countries: tuple[str, ...] = DEFAULT_PRIORITY_COUNTRIES
+    nordvpn_socks_user: str | None = None
+    nordvpn_socks_pass: str | None = None
+    nordvpn_socks_hosts: tuple[tuple[str, str], ...] = ()
+    verify_ttl_hours: int = 6
+    verify_max_countries: int = 5
+    verify_timeout_seconds: int = 10
 
     @property
     def has_tmdb_credentials(self) -> bool:
         return bool(self.tmdb_access_token or self.tmdb_api_key)
 
+    @property
+    def has_nordvpn_socks_credentials(self) -> bool:
+        return bool(self.nordvpn_socks_user and self.nordvpn_socks_pass)
+
     def to_safe_dict(self) -> dict[str, Any]:
         return {
             "has_tmdb_credentials": self.has_tmdb_credentials,
+            "has_nordvpn_socks_credentials": self.has_nordvpn_socks_credentials,
             "transport_mode": self.transport_mode,
             "db_path": self.db_path,
             "cache_ttl_hours": self.cache_ttl_hours,
@@ -36,6 +47,9 @@ class MovieBotConfig:
             "max_candidates": self.max_candidates,
             "timeout_seconds": self.timeout_seconds,
             "priority_countries": list(self.priority_countries),
+            "verify_ttl_hours": self.verify_ttl_hours,
+            "verify_max_countries": self.verify_max_countries,
+            "verify_timeout_seconds": self.verify_timeout_seconds,
         }
 
 
@@ -81,6 +95,48 @@ def _parse_priority_countries(value: Any) -> tuple[str, ...]:
     return DEFAULT_PRIORITY_COUNTRIES
 
 
+def _parse_socks_hosts(value: Any) -> tuple[tuple[str, str], ...]:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return ()
+        if stripped.startswith("{"):
+            parsed = json.loads(stripped)
+            if isinstance(parsed, dict):
+                return tuple(
+                    (str(k).strip().upper(), str(v).strip())
+                    for k, v in parsed.items()
+                    if str(k).strip() and str(v).strip()
+                )
+        pairs: list[tuple[str, str]] = []
+        for item in stripped.split(","):
+            part = item.strip()
+            if "=" not in part:
+                continue
+            cc, host = part.split("=", 1)
+            cc_clean = cc.strip().upper()
+            host_clean = host.strip()
+            if cc_clean and host_clean:
+                pairs.append((cc_clean, host_clean))
+        return tuple(pairs)
+    if isinstance(value, dict):
+        return tuple(
+            (str(k).strip().upper(), str(v).strip())
+            for k, v in value.items()
+            if str(k).strip() and str(v).strip()
+        )
+    if isinstance(value, (list, tuple)):
+        pairs = []
+        for entry in value:
+            if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                cc_clean = str(entry[0]).strip().upper()
+                host_clean = str(entry[1]).strip()
+                if cc_clean and host_clean:
+                    pairs.append((cc_clean, host_clean))
+        return tuple(pairs)
+    return ()
+
+
 def load_config(
     base_dir: Path | None = None,
     env: Mapping[str, str] | None = None,
@@ -99,6 +155,12 @@ def load_config(
         "max_candidates": 100,
         "timeout_seconds": 15,
         "priority_countries": DEFAULT_PRIORITY_COUNTRIES,
+        "nordvpn_socks_user": None,
+        "nordvpn_socks_pass": None,
+        "nordvpn_socks_hosts": (),
+        "verify_ttl_hours": 6,
+        "verify_max_countries": 5,
+        "verify_timeout_seconds": 10,
     }
 
     config_json_path = root / "data" / "config.json"
@@ -109,7 +171,9 @@ def load_config(
                 if key in raw_json and raw_json[key] is not None:
                     if key == "priority_countries":
                         values[key] = _parse_priority_countries(raw_json[key])
-                    elif key in ("tmdb_access_token", "tmdb_api_key"):
+                    elif key == "nordvpn_socks_hosts":
+                        values[key] = _parse_socks_hosts(raw_json[key])
+                    elif key in ("tmdb_access_token", "tmdb_api_key", "nordvpn_socks_user", "nordvpn_socks_pass"):
                         values[key] = _normalize_credential(raw_json[key])
                     else:
                         values[key] = raw_json[key]
@@ -124,6 +188,12 @@ def load_config(
         "MOVIEBOT_MAX_CANDIDATES": ("max_candidates", int),
         "MOVIEBOT_TIMEOUT_SECONDS": ("timeout_seconds", int),
         "MOVIEBOT_PRIORITY_COUNTRIES": ("priority_countries", _parse_priority_countries),
+        "NORDVPN_SOCKS_USER": ("nordvpn_socks_user", _normalize_credential),
+        "NORDVPN_SOCKS_PASS": ("nordvpn_socks_pass", _normalize_credential),
+        "MOVIEBOT_NORDVPN_SOCKS_HOSTS": ("nordvpn_socks_hosts", _parse_socks_hosts),
+        "MOVIEBOT_VERIFY_TTL_HOURS": ("verify_ttl_hours", int),
+        "MOVIEBOT_VERIFY_MAX_COUNTRIES": ("verify_max_countries", int),
+        "MOVIEBOT_VERIFY_TIMEOUT_SECONDS": ("verify_timeout_seconds", int),
     }
 
     dotenv_values = _parse_dotenv(root / ".env")
