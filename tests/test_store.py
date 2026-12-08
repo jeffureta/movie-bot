@@ -152,6 +152,54 @@ class TestMovieStore(unittest.TestCase):
         self.assertEqual(stats["provider_record_count"], 2)
         self.assertEqual(stats["snapshot_count"], 1)
         self.assertEqual(stats["last_sync_at"], "2026-05-01T10:05:00+00:00")
+        self.assertEqual(stats["verification_record_count"], 0)
+
+    def test_upsert_and_get_fresh_verification(self) -> None:
+        from moviebot.models import (
+            CountryVerification,
+            VerificationSource,
+            VerificationStatus,
+        )
+
+        now = datetime(2026, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
+        fresh_ts = (now - timedelta(hours=2)).isoformat()
+        stale_ts = (now - timedelta(hours=8)).isoformat()
+
+        cv_fresh = CountryVerification(
+            country="us",
+            status=VerificationStatus.VERIFIED,
+            source=VerificationSource.NORDVPN_SOCKS5,
+            checked_at=fresh_ts,
+            detail="HTTP 200",
+        )
+        self.store.upsert_verification(101, StreamingService.NETFLIX, cv_fresh)
+
+        got = self.store.get_fresh_verification(
+            101, StreamingService.NETFLIX, "US", ttl_hours=6, now=now
+        )
+        self.assertIsNotNone(got)
+        assert got is not None
+        self.assertEqual(got.country, "US")
+        self.assertEqual(got.status, VerificationStatus.VERIFIED)
+        self.assertEqual(got.source, VerificationSource.NORDVPN_SOCKS5)
+        self.assertEqual(got.detail, "HTTP 200")
+        self.assertEqual(self.store.get_stats()["verification_record_count"], 1)
+
+        # Upsert with stale timestamp overwrites the existing row
+        cv_stale = CountryVerification(
+            country="US",
+            status=VerificationStatus.UNAVAILABLE,
+            source=VerificationSource.JUSTWATCH_GRAPHQL,
+            checked_at=stale_ts,
+            detail="Not found",
+        )
+        self.store.upsert_verification(101, StreamingService.NETFLIX, cv_stale)
+        self.assertIsNone(
+            self.store.get_fresh_verification(
+                101, StreamingService.NETFLIX, "us", ttl_hours=6, now=now
+            )
+        )
+        self.assertEqual(self.store.get_stats()["verification_record_count"], 1)
 
 
 if __name__ == "__main__":

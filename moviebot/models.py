@@ -22,6 +22,57 @@ class StreamingService(str, Enum):
         return names[self]
 
 
+class VerificationStatus(str, Enum):
+    VERIFIED = "verified"
+    UNAVAILABLE = "unavailable"
+    INCONCLUSIVE = "inconclusive"
+
+
+class VerificationSource(str, Enum):
+    NORDVPN_SOCKS5 = "nordvpn_socks5"
+    JUSTWATCH_GRAPHQL = "justwatch_graphql"
+    MOCK = "mock"
+
+
+@dataclass(frozen=True, slots=True)
+class CountryVerification:
+    country: str
+    status: VerificationStatus
+    source: VerificationSource
+    checked_at: str
+    detail: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "country": self.country,
+            "status": self.status.value,
+            "source": self.source.value,
+            "checked_at": self.checked_at,
+            "detail": self.detail,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class VerificationReport:
+    movie: Movie
+    service: StreamingService
+    verifications: tuple[CountryVerification, ...]
+    verified_countries: tuple[str, ...]
+    unavailable_countries: tuple[str, ...]
+    inconclusive_countries: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "movie": self.movie.to_dict(),
+            "service": self.service.value,
+            "display_name": self.service.display_name,
+            "verifications": [v.to_dict() for v in self.verifications],
+            "verified_countries": list(self.verified_countries),
+            "unavailable_countries": list(self.unavailable_countries),
+            "inconclusive_countries": list(self.inconclusive_countries),
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class Movie:
     tmdb_id: int
@@ -55,9 +106,10 @@ class PlatformAvailability:
     other_countries: tuple[str, ...]
     all_countries: tuple[str, ...]
     total_countries: int
+    verifications: tuple[CountryVerification, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "service": self.service.value,
             "display_name": self.service.display_name,
             "priority_countries": list(self.priority_countries),
@@ -65,6 +117,9 @@ class PlatformAvailability:
             "all_countries": list(self.all_countries),
             "total_countries": self.total_countries,
         }
+        if self.verifications:
+            payload["verifications"] = [v.to_dict() for v in self.verifications]
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +163,8 @@ class CacheStatus:
     provider_record_count: int
     snapshot_count: int
     last_sync_at: str | None
+    nordvpn_socks_configured: bool = False
+    verification_record_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -118,6 +175,8 @@ class CacheStatus:
             "provider_record_count": self.provider_record_count,
             "snapshot_count": self.snapshot_count,
             "last_sync_at": self.last_sync_at,
+            "nordvpn_socks_configured": self.nordvpn_socks_configured,
+            "verification_record_count": self.verification_record_count,
         }
 
 
