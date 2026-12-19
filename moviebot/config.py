@@ -27,6 +27,7 @@ class MovieBotConfig:
     verify_ttl_hours: int = 6
     verify_max_countries: int = 5
     verify_timeout_seconds: int = 10
+    home_region: str = "PH"
 
     @property
     def has_tmdb_credentials(self) -> bool:
@@ -50,6 +51,7 @@ class MovieBotConfig:
             "verify_ttl_hours": self.verify_ttl_hours,
             "verify_max_countries": self.verify_max_countries,
             "verify_timeout_seconds": self.verify_timeout_seconds,
+            "home_region": self.home_region,
         }
 
 
@@ -161,6 +163,7 @@ def load_config(
         "verify_ttl_hours": 6,
         "verify_max_countries": 5,
         "verify_timeout_seconds": 10,
+        "home_region": "PH",
     }
 
     config_json_path = root / "data" / "config.json"
@@ -175,6 +178,8 @@ def load_config(
                         values[key] = _parse_socks_hosts(raw_json[key])
                     elif key in ("tmdb_access_token", "tmdb_api_key", "nordvpn_socks_user", "nordvpn_socks_pass"):
                         values[key] = _normalize_credential(raw_json[key])
+                    elif key == "home_region":
+                        values[key] = str(raw_json[key]).strip().upper() or "PH"
                     else:
                         values[key] = raw_json[key]
 
@@ -194,6 +199,7 @@ def load_config(
         "MOVIEBOT_VERIFY_TTL_HOURS": ("verify_ttl_hours", int),
         "MOVIEBOT_VERIFY_MAX_COUNTRIES": ("verify_max_countries", int),
         "MOVIEBOT_VERIFY_TIMEOUT_SECONDS": ("verify_timeout_seconds", int),
+        "MOVIEBOT_HOME_REGION": ("home_region", lambda v: str(v).strip().upper() or "PH"),
     }
 
     dotenv_values = _parse_dotenv(root / ".env")

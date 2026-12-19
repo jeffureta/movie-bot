@@ -41,15 +41,22 @@ class CountryVerification:
     source: VerificationSource
     checked_at: str
     detail: str = ""
+    has_english_audio: bool | None = None
+    has_english_subtitles: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "country": self.country,
             "status": self.status.value,
             "source": self.source.value,
             "checked_at": self.checked_at,
             "detail": self.detail,
         }
+        if self.has_english_audio is not None:
+            payload["has_english_audio"] = self.has_english_audio
+        if self.has_english_subtitles is not None:
+            payload["has_english_subtitles"] = self.has_english_subtitles
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
