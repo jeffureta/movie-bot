@@ -1,6 +1,12 @@
 # movie-bot
 
-A privacy-first CLI and OpenMausBot integration for discovering where newly released movies are streaming across your subscribed services and NordVPN regions.
+Save money on movies by having a bot search which country a movie is available to watch via flat-rate streaming across your subscribed services and NordVPN regions.
+
+## Prerequisites
+
+- **NordVPN**
+- **OpenMausBot**
+- **A subscription to a streaming platform**
 
 ## Architecture
 
