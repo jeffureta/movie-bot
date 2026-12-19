@@ -9,15 +9,19 @@ A privacy-first CLI and OpenMausBot integration for discovering where newly rele
 - **Local Cache**: SQLite-backed availability snapshot cache (`MOVIEBOT_CACHE_TTL_HOURS`, default `24`) to minimize API calls and enable diffing between snapshots.
 - **OpenMausBot Integration**: Sanitized `SOUL.template.md`, `SKILL.template.md`, and `routines.template.json` templates for natural-language movie discovery.
 
-## Quick Start
-
-### 1. Mock Mode (No API Key Required)
+## Installation
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
+```
 
+## Usage
+
+### 1. Mock Mode (No API Key Required)
+
+```bash
 MOVIEBOT_TRANSPORT=mock moviebot available --json
 ```
 
@@ -95,3 +99,15 @@ moviebot available --verify --limit 5
 - `NORDVPN_SOCKS_USER` / `NORDVPN_SOCKS_PASS`: Optional NordVPN SOCKS5 proxy credentials for live regional verification.
 - `MOVIEBOT_VERIFY_TTL_HOURS`: Cache TTL for verification records (default: `12`).
 - `MOVIEBOT_VERIFY_MAX_COUNTRIES`: Maximum countries to verify per `(movie, platform)` when `--country` is not specified (default: `5`).
+
+## Contributing & Security
+
+- Contributions are welcome—see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+- To report a security issue privately, see [SECURITY.md](SECURITY.md).
+
+<!-- kat:coffee:start -->
+### ☕ Buy Me a Coffee
+
+- [Stripe](https://buy.stripe.com/fZu5kD4IrgmI6ss2Jt0Ba00)
+- [PayPal](https://paypal.me/jeffureta)
+<!-- kat:coffee:end -->
