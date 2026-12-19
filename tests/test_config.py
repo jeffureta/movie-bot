@@ -204,8 +204,8 @@ class TestConfig(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             cfg_default = load_config(base_dir=base, env={})
-            self.assertEqual(cfg_default.home_region, "PH")
-            self.assertEqual(cfg_default.to_safe_dict()["home_region"], "PH")
+            self.assertEqual(cfg_default.home_region, "GB")
+            self.assertEqual(cfg_default.to_safe_dict()["home_region"], "GB")
 
             data_dir = base / "data"
             data_dir.mkdir(parents=True)

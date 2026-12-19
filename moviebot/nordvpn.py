@@ -244,7 +244,7 @@ def rank_countries_for_english_stability(
     codes: Iterable[str],
     priority_countries: tuple[str, ...] = DEFAULT_PRIORITY_COUNTRIES,
     nordvpn_only: bool = True,
-    home_region: str = "PH",
+    home_region: str = "GB",
     english_only: bool = False,
     language_signals: dict[str, tuple[bool | None, bool | None]] | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:

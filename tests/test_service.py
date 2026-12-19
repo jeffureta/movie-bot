@@ -63,7 +63,7 @@ class TestMovieService(unittest.TestCase):
         aurora = next(r for r in results if r.movie.title == "Aurora Protocol")
         netflix = next(p for p in aurora.platforms if p.service == StreamingService.NETFLIX)
         self.assertNotIn("RU", netflix.all_countries)
-        self.assertEqual(netflix.priority_countries, ("US", "GB"))
+        self.assertEqual(netflix.priority_countries, ("GB", "US"))
 
     def test_get_available_movies_uses_current_utc_year_by_default(self) -> None:
         results = self.service.get_available_movies()

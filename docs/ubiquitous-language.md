@@ -14,6 +14,6 @@ Canonical domain dictionary for `movie-bot`.
 - **VerificationStatus**: Outcome of regional playback/catalog verification (`verified`, `unavailable`, `inconclusive`).
 - **VerificationSource**: Backend used to verify regional availability (`nordvpn_socks5`, `justwatch_graphql`, `mock`).
 - **AvailabilityVerification**: Cached per-`(movie, service, country)` verification record (`CountryVerification` / `VerificationReport`) with status, source, timestamp, and detail.
-- **`HomeRegion`**: Configurable ISO 3166-1 alpha-2 country code (`MOVIEBOT_HOME_REGION`, default `PH`) used as the anchor for geographic proximity / connection-stability tie-breaking when ranking `NordVPNRegion` candidates.
+- **`HomeRegion`**: Configurable ISO 3166-1 alpha-2 country code (`MOVIEBOT_HOME_REGION`, default `GB`) used as the anchor for geographic proximity / connection-stability tie-breaking when ranking `NordVPNRegion` candidates.
 - **`EnglishCatalogRegion`**: A `NordVPNRegion` whose streaming catalogs reliably include English audio or subtitles (ranked ahead of neutral and dub-risk regions by default).
 - **`DubRiskRegion`**: A `NordVPNRegion` known for dubbing-heavy localized licenses that may omit English audio/subtitles (tagged `[dub-risk]` and demoted to the bottom unless verified with English, or excluded with `--english-only`).
