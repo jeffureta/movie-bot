@@ -365,6 +365,36 @@ class TestVerificationModels(unittest.TestCase):
         self.assertIn("verifications", pa_with.to_dict())
         self.assertEqual(len(pa_with.to_dict()["verifications"]), 1)
 
+    def test_platform_availability_recommended_and_dub_risk(self):
+        from moviebot.models import (
+            CountryVerification,
+            PlatformAvailability,
+            StreamingService,
+            VerificationSource,
+            VerificationStatus,
+        )
+
+        cv_fr_en = CountryVerification(
+            country="FR",
+            status=VerificationStatus.VERIFIED,
+            source=VerificationSource.JUSTWATCH_GRAPHQL,
+            checked_at="2026-12-19T11:00:00+00:00",
+            has_english_audio=True,
+            has_english_subtitles=True,
+        )
+        pa = PlatformAvailability(
+            service=StreamingService.AMAZON,
+            priority_countries=("FR", "ES"),
+            other_countries=("LU",),
+            all_countries=("FR", "LU", "ES"),
+            total_countries=3,
+            verifications=(cv_fr_en,),
+        )
+        d = pa.to_dict()
+        self.assertEqual(d["recommended_country"], "FR")
+        # FR is verified with English audio/subs so it is excluded from dub_risk_countries
+        self.assertEqual(d["dub_risk_countries"], ["ES"])
+
     def test_cache_status_verification_fields(self):
         from moviebot.models import CacheStatus
 

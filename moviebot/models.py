@@ -116,6 +116,18 @@ class PlatformAvailability:
     verifications: tuple[CountryVerification, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
+        from moviebot.nordvpn import is_dub_risk_country
+
+        by_country = {v.country: v for v in self.verifications}
+        dub_risk = [
+            c
+            for c in self.all_countries
+            if is_dub_risk_country(c)
+            and (
+                (v := by_country.get(c)) is None
+                or (v.has_english_audio is not True and v.has_english_subtitles is not True)
+            )
+        ]
         payload: dict[str, Any] = {
             "service": self.service.value,
             "display_name": self.service.display_name,
@@ -123,6 +135,8 @@ class PlatformAvailability:
             "other_countries": list(self.other_countries),
             "all_countries": list(self.all_countries),
             "total_countries": self.total_countries,
+            "recommended_country": self.all_countries[0] if self.all_countries else None,
+            "dub_risk_countries": dub_risk,
         }
         if self.verifications:
             payload["verifications"] = [v.to_dict() for v in self.verifications]
