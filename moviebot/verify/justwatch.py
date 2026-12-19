@@ -42,6 +42,8 @@ query GetPopularTitles($country: Country!, $language: Language!, $filter: TitleF
         offers(country: $country, platform: WEB) {
           monetizationType
           standardWebURL
+          audioLanguages
+          subtitleLanguages
           package {
             shortName
           }
@@ -55,6 +57,30 @@ query GetPopularTitles($country: Country!, $language: Language!, $filter: TitleF
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _is_english_lang(value: Any) -> bool:
+    text = str(value).strip().lower()
+    return text == "en" or text.startswith(("en-", "en_", "eng"))
+
+
+def _extract_english_flags(offers: list[dict[str, Any]]) -> tuple[bool | None, bool | None]:
+    saw_audio = False
+    has_en_audio = False
+    saw_subs = False
+    has_en_subs = False
+    for offer in offers:
+        audio = offer.get("audioLanguages")
+        if isinstance(audio, list):
+            saw_audio = True
+            if any(_is_english_lang(lang) for lang in audio):
+                has_en_audio = True
+        subs = offer.get("subtitleLanguages")
+        if isinstance(subs, list):
+            saw_subs = True
+            if any(_is_english_lang(lang) for lang in subs):
+                has_en_subs = True
+    return (has_en_audio if saw_audio else None, has_en_subs if saw_subs else None)
 
 
 def _normalize_title(title: str) -> str:
@@ -187,12 +213,15 @@ class JustWatchLiveVerifier:
 
         offers = self._matching_flatrate_offers(node, service)
         if offers:
+            has_en_audio, has_en_subs = _extract_english_flags(offers)
             return CountryVerification(
                 country=code,
                 status=VerificationStatus.VERIFIED,
                 source=VerificationSource.JUSTWATCH_GRAPHQL,
                 checked_at=checked_at,
                 detail=f"Flatrate offer found ({len(offers)})",
+                has_english_audio=has_en_audio,
+                has_english_subtitles=has_en_subs,
             )
 
         return CountryVerification(

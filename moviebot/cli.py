@@ -19,7 +19,7 @@ from moviebot.models import (
     VerificationReport,
     VerificationStatus,
 )
-from moviebot.nordvpn import COUNTRY_NAMES, DEFAULT_PRIORITY_COUNTRIES
+from moviebot.nordvpn import COUNTRY_NAMES, DEFAULT_PRIORITY_COUNTRIES, is_dub_risk_country
 from moviebot.service import MovieService
 from moviebot.store import MovieStore
 from moviebot.transport import MockMovieTransport, MovieTransport, TMDBTransport
@@ -54,12 +54,16 @@ def build_parser() -> argparse.ArgumentParser:
     avail.add_argument("--refresh", action="store_true")
     avail.add_argument("--no-snapshot", action="store_true")
     avail.add_argument("--verify", action="store_true")
+    avail.add_argument("--english-only", action="store_true", help="Exclude dub-risk and confirmed no-English regions")
+    avail.add_argument("--home-region", type=str, default=None, help="Override home region for proximity scoring (ISO-2)")
 
     search = subparsers.add_parser("search", parents=[common], help="Search movie availability")
     search.add_argument("query", type=str)
     search.add_argument("--year", type=int, default=None)
     search.add_argument("--refresh", action="store_true")
     search.add_argument("--verify", action="store_true")
+    search.add_argument("--english-only", action="store_true", help="Exclude dub-risk and confirmed no-English regions")
+    search.add_argument("--home-region", type=str, default=None, help="Override home region for proximity scoring (ISO-2)")
 
     verify = subparsers.add_parser("verify", parents=[common], help="Verify regional streaming availability")
     verify.add_argument("target", type=str, help="Movie title or TMDB ID")
@@ -110,15 +114,22 @@ def _parse_countries(raw_countries: list[str] | None) -> list[str] | None:
 
 
 def _format_platform_line(p: PlatformAvailability) -> str:
-    status_by_country = {v.country: v.status for v in p.verifications}
+    by_country = {v.country: v for v in p.verifications}
 
     def _fmt(code: str) -> str:
-        st = status_by_country.get(code)
-        if st == VerificationStatus.VERIFIED:
-            return f"{code} [verified]"
-        if st == VerificationStatus.INCONCLUSIVE:
-            return f"{code} [inconclusive]"
-        return code
+        v = by_country.get(code)
+        tags: list[str] = []
+        if v is not None:
+            if v.status == VerificationStatus.VERIFIED:
+                tags.append("verified")
+            elif v.status == VerificationStatus.INCONCLUSIVE:
+                tags.append("inconclusive")
+            if v.has_english_audio is False and v.has_english_subtitles is False:
+                tags.append("no-en")
+        if not tags or ("no-en" not in tags and (v is None or (v.has_english_audio is not True and v.has_english_subtitles is not True))):
+            if is_dub_risk_country(code):
+                tags.append("dub-risk")
+        return f"{code} [{' '.join(tags)}]" if tags else code
 
     if p.priority_countries:
         shown = ", ".join(_fmt(c) for c in p.priority_countries)
@@ -213,6 +224,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             config = replace(config, transport_mode=args.transport)
         if args.db_path is not None:
             config = replace(config, db_path=args.db_path)
+        if getattr(args, "home_region", None):
+            config = replace(config, home_region=str(args.home_region).strip().upper())
 
         if args.command == "platforms":
             data = [
@@ -256,6 +269,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     refresh=args.refresh,
                     record_snapshot=not args.no_snapshot,
                     verify=args.verify,
+                    english_only=args.english_only,
                 )
                 if use_json:
                     _emit_json({"ok": True, "data": [i.to_dict() for i in items]})
@@ -269,6 +283,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     year=args.year,
                     refresh=args.refresh,
                     verify=args.verify,
+                    english_only=args.english_only,
                 )
                 if use_json:
                     _emit_json({"ok": True, "data": [i.to_dict() for i in items]})

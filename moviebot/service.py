@@ -17,7 +17,7 @@ from moviebot.models import (
     VerificationReport,
     VerificationStatus,
 )
-from moviebot.nordvpn import filter_and_sort_countries
+from moviebot.nordvpn import rank_countries_for_english_stability
 from moviebot.providers import extract_flatrate_availability
 from moviebot.store import MovieStore
 from moviebot.transport.base import MovieTransport
@@ -60,6 +60,7 @@ class MovieService:
         raw_availability: dict[StreamingService, set[str]],
         platform_filter: set[StreamingService] | None = None,
         country_filter: str | None = None,
+        english_only: bool = False,
     ) -> tuple[PlatformAvailability, ...]:
         platforms: list[PlatformAvailability] = []
         for service in StreamingService:
@@ -68,10 +69,12 @@ class MovieService:
             codes = raw_availability.get(service)
             if not codes:
                 continue
-            priority, other = filter_and_sort_countries(
+            priority, other = rank_countries_for_english_stability(
                 codes,
                 priority_countries=self.config.priority_countries,
                 nordvpn_only=True,
+                home_region=self.config.home_region,
+                english_only=english_only,
             )
             all_countries = priority + other
             if not all_countries:
@@ -118,6 +121,7 @@ class MovieService:
         plat: PlatformAvailability,
         country_filter: str | None,
         refresh: bool,
+        english_only: bool = False,
     ) -> PlatformAvailability | None:
         if self.verifier is None:
             return plat
@@ -128,24 +132,26 @@ class MovieService:
         )
         verifications: list[CountryVerification] = []
         unavailable: set[str] = set()
+        language_signals: dict[str, tuple[bool | None, bool | None]] = {}
         for code in targets:
             v = self._verify_country(movie, plat.service, code, refresh=refresh)
             verifications.append(v)
             if v.status == VerificationStatus.UNAVAILABLE:
                 unavailable.add(code)
+            elif v.has_english_audio is not None or v.has_english_subtitles is not None:
+                language_signals[code] = (v.has_english_audio, v.has_english_subtitles)
 
-        if not unavailable:
-            return PlatformAvailability(
-                service=plat.service,
-                priority_countries=plat.priority_countries,
-                other_countries=plat.other_countries,
-                all_countries=plat.all_countries,
-                total_countries=plat.total_countries,
-                verifications=tuple(verifications),
-            )
-
-        priority = tuple(c for c in plat.priority_countries if c not in unavailable)
-        other = tuple(c for c in plat.other_countries if c not in unavailable)
+        remaining = [c for c in plat.all_countries if c not in unavailable]
+        if not remaining:
+            return None
+        priority, other = rank_countries_for_english_stability(
+            remaining,
+            priority_countries=self.config.priority_countries,
+            nordvpn_only=True,
+            home_region=self.config.home_region,
+            english_only=english_only,
+            language_signals=language_signals,
+        )
         all_countries = priority + other
         if not all_countries:
             return None
@@ -167,6 +173,7 @@ class MovieService:
         genre_filter: str | None = None,
         min_rating: float | None = None,
         verify: bool = False,
+        english_only: bool = False,
     ) -> list[MovieAvailability]:
         results: list[MovieAvailability] = []
         normalized_genre = genre_filter.strip().lower() if genre_filter else None
@@ -185,6 +192,7 @@ class MovieService:
                 raw_avail,
                 platform_filter=platform_filter,
                 country_filter=country_filter,
+                english_only=english_only,
             )
             if verify and self.verifier is not None:
                 verified_platforms: list[PlatformAvailability] = []
@@ -194,6 +202,7 @@ class MovieService:
                         plat,
                         country_filter=country_filter,
                         refresh=refresh,
+                        english_only=english_only,
                     )
                     if updated is not None:
                         verified_platforms.append(updated)
@@ -216,6 +225,7 @@ class MovieService:
         refresh: bool = False,
         record_snapshot: bool = True,
         verify: bool = False,
+        english_only: bool = False,
     ) -> list[MovieAvailability]:
         target_year = year if year is not None else self._current_utc_year()
         effective_min_votes = min_votes if min_votes is not None else self.config.min_votes
@@ -235,6 +245,7 @@ class MovieService:
             genre_filter=genre,
             min_rating=min_rating,
             verify=verify,
+            english_only=english_only,
         )
         if record_snapshot and results:
             self.store.save_snapshot(target_year, [item.to_dict() for item in results])
@@ -249,9 +260,10 @@ class MovieService:
         year: int | None = None,
         refresh: bool = False,
         verify: bool = False,
+        english_only: bool = False,
     ) -> list[MovieAvailability]:
         movies = self.transport.search_movies(query=query, year=year)
-        return self._evaluate_movies(movies, refresh=refresh, verify=verify)
+        return self._evaluate_movies(movies, refresh=refresh, verify=verify, english_only=english_only)
 
     def verify_movie_availability(
         self,

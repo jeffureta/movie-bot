@@ -78,10 +78,24 @@ class MovieStore:
                     source TEXT NOT NULL,
                     detail TEXT NOT NULL,
                     checked_at TEXT NOT NULL,
+                    has_english_audio INTEGER,
+                    has_english_subtitles INTEGER,
                     PRIMARY KEY (tmdb_id, service, country_code)
                 );
                 """
             )
+            existing_cols = {
+                str(row[1])
+                for row in self._conn.execute("PRAGMA table_info(availability_verifications);").fetchall()
+            }
+            if "has_english_audio" not in existing_cols:
+                self._conn.execute(
+                    "ALTER TABLE availability_verifications ADD COLUMN has_english_audio INTEGER;"
+                )
+            if "has_english_subtitles" not in existing_cols:
+                self._conn.execute(
+                    "ALTER TABLE availability_verifications ADD COLUMN has_english_subtitles INTEGER;"
+                )
 
     @staticmethod
     def _utc_now_iso() -> str:
@@ -245,17 +259,22 @@ class MovieStore:
         service: StreamingService,
         verification: CountryVerification,
     ) -> None:
+        audio_val = None if verification.has_english_audio is None else int(verification.has_english_audio)
+        subs_val = None if verification.has_english_subtitles is None else int(verification.has_english_subtitles)
         with self._conn:
             self._conn.execute(
                 """
                 INSERT INTO availability_verifications (
-                    tmdb_id, service, country_code, status, source, detail, checked_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    tmdb_id, service, country_code, status, source, detail, checked_at,
+                    has_english_audio, has_english_subtitles
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(tmdb_id, service, country_code) DO UPDATE SET
                     status = excluded.status,
                     source = excluded.source,
                     detail = excluded.detail,
-                    checked_at = excluded.checked_at;
+                    checked_at = excluded.checked_at,
+                    has_english_audio = excluded.has_english_audio,
+                    has_english_subtitles = excluded.has_english_subtitles;
                 """,
                 (
                     tmdb_id,
@@ -265,6 +284,8 @@ class MovieStore:
                     verification.source.value,
                     verification.detail,
                     verification.checked_at,
+                    audio_val,
+                    subs_val,
                 ),
             )
 
@@ -278,7 +299,8 @@ class MovieStore:
     ) -> CountryVerification | None:
         row = self._conn.execute(
             """
-            SELECT country_code, status, source, detail, checked_at
+            SELECT country_code, status, source, detail, checked_at,
+                   has_english_audio, has_english_subtitles
             FROM availability_verifications
             WHERE tmdb_id = ? AND service = ? AND country_code = ?;
             """,
@@ -294,12 +316,16 @@ class MovieStore:
             ref_now = ref_now.replace(tzinfo=timezone.utc)
         if (ref_now - checked_dt) > timedelta(hours=ttl_hours):
             return None
+        raw_audio = row["has_english_audio"]
+        raw_subs = row["has_english_subtitles"]
         return CountryVerification(
             country=str(row["country_code"]),
             status=VerificationStatus(row["status"]),
             source=VerificationSource(row["source"]),
             checked_at=str(row["checked_at"]),
             detail=str(row["detail"]),
+            has_english_audio=None if raw_audio is None else bool(raw_audio),
+            has_english_subtitles=None if raw_subs is None else bool(raw_subs),
         )
 
     def get_stats(self) -> dict[str, Any]:

@@ -111,6 +111,72 @@ class TestJustWatchLiveVerifier(unittest.TestCase):
         verifier = JustWatchLiveVerifier(request_fn=lambda url, body, headers, timeout: payload)
         self.assertEqual(verifier.resolve_netflix_title_id(_make_movie(), "US"), "81234567")
 
+    def test_verify_extracts_english_audio_and_subtitles(self) -> None:
+        payload = _graphql_response([
+            {
+                "node": {
+                    "content": {"title": "Aurora Protocol", "originalReleaseYear": 2024},
+                    "offers": [
+                        {
+                            "monetizationType": "FLATRATE",
+                            "standardWebURL": "https://www.amazon.com/gp/video/detail/B001",
+                            "package": {"shortName": "amp"},
+                            "audioLanguages": ["en", "fr"],
+                            "subtitleLanguages": ["en"],
+                        }
+                    ],
+                }
+            }
+        ])
+        verifier = JustWatchLiveVerifier(request_fn=lambda url, body, headers, timeout: payload)
+        res = verifier.verify(_make_movie(), StreamingService.AMAZON, "FR")
+        self.assertEqual(res.status, VerificationStatus.VERIFIED)
+        self.assertTrue(res.has_english_audio)
+        self.assertTrue(res.has_english_subtitles)
+
+    def test_verify_detects_no_english_audio_or_subtitles(self) -> None:
+        payload = _graphql_response([
+            {
+                "node": {
+                    "content": {"title": "Aurora Protocol", "originalReleaseYear": 2024},
+                    "offers": [
+                        {
+                            "monetizationType": "FLATRATE",
+                            "standardWebURL": "https://www.amazon.fr/gp/video/detail/B001",
+                            "package": {"shortName": "amp"},
+                            "audioLanguages": ["fr"],
+                            "subtitleLanguages": ["fr"],
+                        }
+                    ],
+                }
+            }
+        ])
+        verifier = JustWatchLiveVerifier(request_fn=lambda url, body, headers, timeout: payload)
+        res = verifier.verify(_make_movie(), StreamingService.AMAZON, "FR")
+        self.assertEqual(res.status, VerificationStatus.VERIFIED)
+        self.assertFalse(res.has_english_audio)
+        self.assertFalse(res.has_english_subtitles)
+
+    def test_verify_missing_language_fields_leave_none(self) -> None:
+        payload = _graphql_response([
+            {
+                "node": {
+                    "content": {"title": "Aurora Protocol", "originalReleaseYear": 2024},
+                    "offers": [
+                        {
+                            "monetizationType": "FLATRATE",
+                            "standardWebURL": "https://www.amazon.com/gp/video/detail/B001",
+                            "package": {"shortName": "amp"},
+                        }
+                    ],
+                }
+            }
+        ])
+        verifier = JustWatchLiveVerifier(request_fn=lambda url, body, headers, timeout: payload)
+        res = verifier.verify(_make_movie(), StreamingService.AMAZON, "US")
+        self.assertIsNone(res.has_english_audio)
+        self.assertIsNone(res.has_english_subtitles)
+
 
 if __name__ == "__main__":
     unittest.main()

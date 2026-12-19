@@ -185,6 +185,69 @@ class TestNordVPN(unittest.TestCase):
         self.assertEqual(prio, ("US",))
         self.assertEqual(other, ("AL", "XX"))
 
+    def test_is_dub_risk_country(self):
+        from moviebot.nordvpn import is_dub_risk_country
+
+        self.assertTrue(is_dub_risk_country("FR"))
+        self.assertTrue(is_dub_risk_country("de"))
+        self.assertTrue(is_dub_risk_country("JP"))
+        self.assertFalse(is_dub_risk_country("US"))
+        self.assertFalse(is_dub_risk_country("SG"))
+        self.assertFalse(is_dub_risk_country("PH"))
+
+    def test_rank_countries_english_stability_from_ph(self):
+        from moviebot.nordvpn import rank_countries_for_english_stability
+
+        codes = {"FR", "DE", "US", "SG", "AU", "PH"}
+        prio, other = rank_countries_for_english_stability(codes, home_region="PH")
+        # PH (same), SG (SEA), AU (Oceania), US (North America) all beat dub-risk FR/DE
+        self.assertEqual(prio, ("PH", "SG", "AU", "US", "DE", "FR"))
+        self.assertEqual(other, ())
+
+    def test_rank_countries_english_stability_from_us(self):
+        from moviebot.nordvpn import rank_countries_for_english_stability
+
+        codes = {"FR", "CA", "SG", "GB", "US"}
+        prio, other = rank_countries_for_english_stability(codes, home_region="US")
+        # US (same), CA (North America), GB (West Europe adjacent), SG (intercontinental), FR (dub-risk)
+        self.assertEqual(prio, ("US", "CA", "GB", "SG", "FR"))
+        self.assertEqual(other, ())
+
+    def test_rank_countries_with_verified_language_signals(self):
+        from moviebot.nordvpn import rank_countries_for_english_stability
+
+        codes = {"FR", "DE", "US", "SG"}
+        language_signals = {
+            "FR": (True, True),   # Confirmed English audio + subs
+            "DE": (False, False), # Confirmed no English
+        }
+        prio, other = rank_countries_for_english_stability(
+            codes,
+            home_region="PH",
+            language_signals=language_signals,
+        )
+        # FR confirmed English -> tier 0 (top), SG & US -> tier 1 (English catalog), DE -> tier 4 (no-en)
+        self.assertEqual(prio[0], "FR")
+        self.assertEqual(prio[-1], "DE")
+        self.assertEqual(other, ())
+
+    def test_rank_countries_english_only_filters_dub_risk_and_no_en(self):
+        from moviebot.nordvpn import rank_countries_for_english_stability
+
+        codes = {"FR", "DE", "US", "SG", "JP"}
+        language_signals = {
+            "JP": (True, False),  # Verified English audio overrides dub-risk
+            "US": (False, False), # Verified no-English gets filtered out
+        }
+        prio, other = rank_countries_for_english_stability(
+            codes,
+            home_region="PH",
+            english_only=True,
+            language_signals=language_signals,
+        )
+        self.assertEqual(prio, ("JP", "SG"))
+        self.assertEqual(other, ())
+
 
 class TestVerificationModels(unittest.TestCase):
     def test_verification_enums(self):

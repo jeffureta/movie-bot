@@ -200,6 +200,25 @@ class TestConfig(unittest.TestCase):
                 (("JP", "jp.socks.nordhold.net"), ("DE", "de.socks.nordhold.net")),
             )
 
+    def test_home_region_default_and_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            cfg_default = load_config(base_dir=base, env={})
+            self.assertEqual(cfg_default.home_region, "PH")
+            self.assertEqual(cfg_default.to_safe_dict()["home_region"], "PH")
+
+            data_dir = base / "data"
+            data_dir.mkdir(parents=True)
+            (data_dir / "config.json").write_text(
+                json.dumps({"home_region": "sg"}),
+                encoding="utf-8",
+            )
+            cfg_json = load_config(base_dir=base, env={})
+            self.assertEqual(cfg_json.home_region, "SG")
+
+            cfg_env = load_config(base_dir=base, env={"MOVIEBOT_HOME_REGION": " us "})
+            self.assertEqual(cfg_env.home_region, "US")
+
 
 if __name__ == "__main__":
     unittest.main()
